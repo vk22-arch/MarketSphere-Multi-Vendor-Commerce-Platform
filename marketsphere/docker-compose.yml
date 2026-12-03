@@ -1,0 +1,47 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-marketsphere}
+      POSTGRES_USER: ${POSTGRES_USER:-market_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_dev_only_change_me}
+    volumes: ["pgdata:/var/lib/postgresql/data", "./services/api/sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro"]
+    healthcheck: {test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"], interval: 5s, timeout: 3s, retries: 20}
+    networks: [internal]
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes: ["redisdata:/data"]
+    healthcheck: {test: ["CMD", "redis-cli", "ping"], interval: 5s, timeout: 3s, retries: 20}
+    networks: [internal]
+  api:
+    build: ./services/api
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://market_user:local_dev_only_change_me@db:5432/marketsphere}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+      JWT_SECRET: ${JWT_SECRET:-local_demo_secret_change_before_deploy}
+      PYTHON_SERVICE_URL: http://python:8000
+      PORT: 4000
+    ports: ["4000:4000"]
+    depends_on: {db: {condition: service_healthy}, redis: {condition: service_healthy}}
+    networks: [internal]
+  worker:
+    build: ./services/api
+    command: ["npm", "run", "worker"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://market_user:local_dev_only_change_me@db:5432/marketsphere}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+    depends_on: {db: {condition: service_healthy}, redis: {condition: service_healthy}}
+    networks: [internal]
+  python:
+    build: ./services/python
+    ports: ["8000:8000"]
+    networks: [internal]
+  web:
+    build: ./apps/web
+    environment: {NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000}}
+    ports: ["3000:3000"]
+    depends_on: [api]
+    networks: [internal]
+volumes: {pgdata: {}, redisdata: {}}
+networks: {internal: {driver: bridge}}
